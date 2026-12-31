@@ -9068,6 +9068,16 @@ class VariableOperationNodeTemplate extends VariableManagementNodeTemplate {
     static nodeStyleClasses = [...super.nodeStyleClasses, "ueb-node-style-operation"]
 }
 
+// [JBell] Array "Get" is a compact node in UE. Its pins keep their type colors
+class GetArrayItemNodeTemplate extends VariableOperationNodeTemplate {
+
+    /** @param {NodeElement} element */
+    initialize(element) {
+        super.initialize(element);
+        this.displayName = "GET";
+    }
+}
+
 /**
  * @template {IEntity} T
  * @typedef {import("../../element/PinElement.js").default<T>} PinElement
@@ -9182,7 +9192,10 @@ class PinTemplate extends ITemplate {
         if (this.element.entity.PinType.PinCategory?.toString().toLocaleLowerCase() == "delegate") {
             return SVGIcon.delegate
         }
-        if (this.element.nodeElement?.template instanceof VariableOperationNodeTemplate) {
+        if (
+            this.element.nodeElement?.template instanceof VariableOperationNodeTemplate
+            && !(this.element.nodeElement.template instanceof GetArrayItemNodeTemplate) // [JBell]
+        ) {
             return SVGIcon.operationPin
         }
         if (this.element.entity.PinType.PinCategory?.toString().toLocaleLowerCase() == "statictype") {
@@ -9565,6 +9578,7 @@ const classTemplates = {
     [p$1.materialGraphNodeComment]: CommentNodeTemplate,
     [p$1.createDelegate]: NodeTemplate,
     [p$1.promotableOperator]: VariableOperationNodeTemplate,
+    [sBP("GetArrayItem")]: GetArrayItemNodeTemplate, // [JBell]
     [p$1.knot]: KnotNodeTemplate,
     [p$1.literal]: VariableAccessNodeTemplate,
     [p$1.self]: VariableAccessNodeTemplate,
@@ -12341,6 +12355,38 @@ class VectorPinTemplate extends INumericPinTemplate {
     static fields = [["X", "X"], ["Y", "Y"], ["Z", "Z"]]
 }
 
+// [JBell] The class or asset picked on a pin, which was not shown at all
+const objectPinCategories = new Set(["class", "object", "interface", "softclass", "softobject"]);
+
+/** @param {PinEntity<IEntity>} entity */
+function pickedObjectName(entity) {
+    if (!objectPinCategories.has(entity.PinType.PinCategory?.toString().toLowerCase())) {
+        return ""
+    }
+    // A bare path, without the type in front, is parsed as the type
+    const object = entity.DefaultObject;
+    const path = object?.path || object?.type || entity.DefaultValue?.toString() || "";
+    const name = path.replace(/['"]+$/, "").split(/[.\/:]/).pop();
+    return name === "None" || name.startsWith("Default__")
+        ? ""
+        : path.startsWith("/Script/") ? name : name.replace(/_C$/, "")
+}
+
+class ObjectPinTemplate extends PinTemplate {
+
+    renderInput() {
+        const name = pickedObjectName(this.element.entity);
+        return b`
+            <ueb-dropdown
+                class="ueb-pin-input-wrapper ueb-pin-input"
+                .options="${[[name, name]]}"
+                .selectedOption="${name}"
+            >
+            </ueb-dropdown>
+        `
+    }
+}
+
 const p = Configuration.paths;
 const inputPinTemplates = {
     "bool": BoolPinTemplate,
@@ -12382,6 +12428,9 @@ function pinTemplate(entity) {
     }
     if (entity.PinName?.toString() === "self" && pinTitle(entity) === "Target") {
         return ReadonlyNamePinTemplate
+    }
+    if (entity.isInput() && pickedObjectName(entity)) { // [JBell]
+        return ObjectPinTemplate
     }
     const type = entity.getType();
     return (entity.isInput() ? inputPinTemplates[type] : PinTemplate) ?? PinTemplate
