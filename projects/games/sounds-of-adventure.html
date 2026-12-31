@@ -80,8 +80,8 @@
                 {
                   text: `The first solution we came up with was a manual calibration screen, where the player could drag their virtual feet and torso to align with their real body parts. However, in practice we found this was very clunky.
                   Instead, we opted for an auto calibration system, where, when the game boots, the player's virtual feet and torso line up with preset points, and the distance between the virtual positions and the trackers' real position is automatically calculated, and stored into a game instance, to be used as an offset for each body part.`,
-                  media:'https://blueprintue.com/blueprint/gpv72q-m/',
-                  mediaType: 'blueprintue',
+                  media: `${PROJECT_DIR}/blueprints/CalibrationSetup_bp.txt`,
+                  mediaType: 'blueprint',
                 },
                 {
                   text: `Implementing this was initially a problem: the trackers store their position in world space, but the body parts they are attached to (i.e. feet and torso) are stored in the player pawn’s relative space. This is an issue since the auto calculated offset needs to be applied from the body parts relative to the trackers (i.e. the trackers need to be positioned relative to the body parts, but the current coordinate relationship only allowed for the inverse). Thankfully, after doing a bit of research, the solution was very straightforward: we ran the tracker's location through the 'Inverse Transform Location' node, which converted their world-based location into the same relative system as the body parts.`,
@@ -129,8 +129,8 @@
                 },
                 {
                   text: `This is also how we were able to tell if a player's movement was on beat. We added a 'metronome' track to fire a note event every beat, and store a Unix timestamp of when the event fired. Whenever the player moves, we compare the UTC time of the last beat fired to the UTC time of when the movement started. Based on the difficulty setting, we see how close these two times are, and plug the difference between them into a select node that chooses whether the move was 'Perfect', 'Nice', 'Ok', 'Bad', etc.`,
-                  media:'https://blueprintue.com/blueprint/alh3ckqv/',
-                  mediaType: 'blueprintue',
+                  media: `${PROJECT_DIR}/blueprints/IsOnBeat_bp.txt`,
+                  mediaType: 'blueprint',
                 },
               ]
             }

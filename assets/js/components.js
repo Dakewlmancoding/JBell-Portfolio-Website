@@ -111,20 +111,68 @@ function toggleVideoMute(button) {
   button.setAttribute('aria-label', video.muted ? 'Unmute video' : 'Mute video');
 }
 
+// ---------- VIDEO HOVER CONTROLS ----------
+// Re-checks whether a hoverControls video should be showing its controls.
+// They also stay up while paused by the viewer (so it's clear how to
+// resume, unlike a pause for being off screen) and in
+// fullscreen (so there's a way back out).
+function syncHoverControls(video) {
+  video.controls = video.matches(':hover, :focus-visible')
+    || (video.paused && !video.hasAttribute('data-play-when-visible'))
+    || document.fullscreenElement === video;
+}
+
+const HOVER_CONTROLS_ATTRS = 'tabindex="0" ' +
+  ['mouseenter', 'mouseleave', 'focus', 'blur', 'play', 'pause', 'fullscreenchange']
+    .map((name) => `on${name}="syncHoverControls(this)"`).join(' ');
+
+// ---------- PLAY ONLY WHILE ON SCREEN ----------
+// Every local video on the site pauses when it scrolls out of view and
+// picks up where it left off when it comes back. `data-play-when-visible`
+// marks the ones waiting to (re)start: autoplay videos begin with it, and
+// it's added to any video that was playing when it left the screen. A
+// video the viewer paused never gets it, so it stays paused.
+const videoVisibility = new IntersectionObserver((entries) => {
+  entries.forEach(({ target: video, isIntersecting }) => {
+    if (isIntersecting) {
+      if (!video.hasAttribute('data-play-when-visible')) return;
+      video.removeAttribute('data-play-when-visible');
+      // Rejects if it's scrolled away again before it starts, or if the
+      // browser blocks autoplay — neither needs handling.
+      video.play().catch(() => {});
+    } else if (!video.paused && document.pictureInPictureElement !== video) {
+      video.setAttribute('data-play-when-visible', '');
+      video.pause();
+    }
+  });
+});
+
+// Pages render their content from inline scripts, which have all run by now.
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('video').forEach((video) => videoVisibility.observe(video));
+});
+
 // A local video file. Defaults behave like a background clip: autoplay,
 // loop, muted, no controls. muteToggle (default false) adds a translucent
 // speaker button that fades in on hover and toggles sound on click.
-function videoTag(media, { muteToggle = false, hideControls = true, autoplay = true, loop = true, muted = true } = {}) {
+// hoverControls (default false) shows the browser's own player controls
+// (seek, volume, fullscreen) only while the viewer hovers or tabs to the
+// video. It replaces hideControls and muteToggle, which are then ignored.
+function videoTag(media, { muteToggle = false, hideControls = true, hoverControls = false, autoplay = true, loop = true, muted = true } = {}) {
   const attrs = [
-    autoplay && 'autoplay',
+    // Not the native autoplay attribute, which would start (and fully load)
+    // videos that aren't on screen yet — see videoVisibility above.
+    autoplay && 'data-play-when-visible',
+    'preload="metadata"',
     loop && 'loop',
     muted && 'muted',
     'playsinline',
-    !hideControls && 'controls'
+    !hideControls && !hoverControls && 'controls',
+    hoverControls && HOVER_CONTROLS_ATTRS
   ].filter(Boolean).join(' ');
   const videoEl = `<video src="${media}" ${attrs}></video>`;
 
-  if (!muteToggle) return videoEl;
+  if (!muteToggle || hoverControls) return videoEl;
   return `
     <div class="video-wrap">
       ${videoEl}
@@ -211,6 +259,197 @@ function pdfEmbed(src, { title = 'Document', height = '900px' } = {}) {
   `;
 }
 
+// ---------- OVERLAY (shared by expanded JSON, images and graphs) ----------
+const CLOSE_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+
+// Opens a <dialog> over the dimmed page and removes it again on close.
+// Closes via the .overlay-close button in `html`, Escape (built into
+// <dialog>), or a click on the backdrop.
+function openOverlay(className, label, html) {
+  const dialog = document.createElement('dialog');
+  dialog.className = `overlay ${className}`;
+  dialog.setAttribute('aria-label', label);
+  dialog.innerHTML = html;
+  dialog.querySelector('.overlay-close').addEventListener('click', () => dialog.close());
+  // Clicks on the contents target a child element, so one that lands on
+  // the dialog itself was outside them.
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+// ---------- JSON EMBED ----------
+// Shows a local .json file as a scrollable, syntax-coloured code panel,
+// with a button that opens it in a larger overlay.
+const JSON_ICON_EXPAND = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+let jsonEmbedCount = 0;
+
+// Escapes the file's text for HTML, then wraps each key/value in a
+// colour span. The file's own indentation and line breaks are kept.
+function highlightJson(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+      (match, str, colon, keyword) => {
+        if (str && colon) return `<span class="json-key">${str}</span>${colon}`;
+        if (str) return `<span class="json-string">${str}</span>`;
+        return `<span class="${keyword ? 'json-keyword' : 'json-number'}">${match}</span>`;
+      });
+}
+
+function jsonEmbed(src) {
+  const id = `json-embed-${++jsonEmbedCount}`;
+  const fileName = src.split('/').pop();
+  // Finishes after the page's HTML is in place, so the id exists by then.
+  fetch(src)
+    .then((res) => {
+      if (!res.ok) throw new Error(`${res.status} loading ${src}`);
+      return res.text();
+    })
+    .then((text) => {
+      const code = document.getElementById(id);
+      code.innerHTML = highlightJson(text);
+      code.closest('.json-embed').querySelector('.json-button').disabled = false;
+    })
+    .catch((err) => {
+      console.error(err);
+      document.getElementById(id).textContent = 'Could not load this file.';
+    });
+  return `
+    <div class="json-embed">
+      <div class="json-bar">
+        <span class="json-name">${fileName}</span>
+        <button type="button" class="json-button" aria-label="Expand ${fileName}" title="Expand" onclick="expandJson(this)" disabled>${JSON_ICON_EXPAND}</button>
+      </div>
+      <pre class="json-code" tabindex="0"><code id="${id}">Loading…</code></pre>
+    </div>
+  `;
+}
+
+// Wired to the expand button's onclick — opens a copy of the panel's
+// code in a large overlay.
+function expandJson(button) {
+  const embed = button.closest('.json-embed');
+  const fileName = embed.querySelector('.json-name').textContent;
+  openOverlay('json-dialog', fileName, `
+    <div class="json-dialog-inner">
+      <div class="json-bar">
+        <span class="json-name">${fileName}</span>
+        <button type="button" class="json-button overlay-close" aria-label="Close" title="Close">${CLOSE_ICON}</button>
+      </div>
+      <pre class="json-code" tabindex="0"><code>${embed.querySelector('code').innerHTML}</code></pre>
+    </div>
+  `);
+}
+
+// ---------- UNREAL GRAPH EMBED ----------
+// Shows nodes copied from Unreal as a graph you can pan and zoom. To make
+// the file: select the nodes in Unreal, Ctrl+C, paste into a .txt file.
+// Works for Blueprints, MetaSounds and materials; the type is detected
+// from the file's contents. The drawing itself is in graph-viewer.js.
+const GRAPH_ICONS = {
+  zoomOut: '<path d="M5 12h14"/>',
+  zoomIn: '<path d="M5 12h14M12 5v14"/>',
+  fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8.5" y="9.5" width="7" height="5"/>',
+};
+
+let graphEmbedCount = 0;
+
+function graphButton(action, label) {
+  return `<button type="button" class="json-button" data-graph-action="${action}" aria-label="${label}" title="${label}" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${GRAPH_ICONS[action]}</svg></button>`;
+}
+
+// The bar and graph area, shared by the in-page and expanded versions.
+// lastButton is whatever goes at the right end of the bar.
+function graphPanel(name, lastButton) {
+  return `
+    <div class="json-bar">
+      <span class="json-name"><span class="graph-type"></span>${name}</span>
+      <div class="graph-buttons">
+        ${graphButton('zoomOut', 'Zoom out')}
+        ${graphButton('zoomIn', 'Zoom in')}
+        ${graphButton('fit', 'Show whole graph')}
+        ${lastButton}
+      </div>
+    </div>
+    <div class="graph-view" tabindex="0" role="group" aria-label="${name} node graph"><p class="graph-status">Loading…</p></div>
+  `;
+}
+
+// Draws the graph into a panel and switches its buttons on.
+async function fillGraphPanel(panel, text, options) {
+  const viewer = await import('/assets/js/graph-viewer.js');
+  panel.querySelector('.graph-type').textContent = viewer.detectGraphType(text);
+  const controls = await viewer.mountGraph(panel.querySelector('.graph-view'), text, options);
+  panel.querySelectorAll('.json-button').forEach((button) => {
+    button.disabled = false;
+    const action = controls[button.dataset.graphAction];
+    if (action) button.addEventListener('click', action);
+  });
+}
+
+function graphEmbed(src) {
+  const id = `graph-embed-${++graphEmbedCount}`;
+  // "MusicMaster_ms.txt" -> "MusicMaster"
+  const name = src.split('/').pop().replace(/\.\w+$/, '').replace(/_(bp|ms|mat)$/i, '');
+
+  // Waits until the graph is nearly on screen. That keeps the page quick,
+  // and a graph in a closed sub-section can't be measured until it opens.
+  // The timeout lets the page's HTML get into place first.
+  setTimeout(() => {
+    const panel = document.getElementById(id);
+    new IntersectionObserver(async (entries, observer) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      import('/assets/js/graph-viewer.js').catch(() => {}); // head start; used once the text arrives
+      try {
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(`${res.status} loading ${src}`);
+        const text = await res.text();
+        await fillGraphPanel(panel, text);
+        panel.querySelector('.graph-expand').addEventListener('click', () => expandGraph(name, text));
+      } catch (err) {
+        console.error(err);
+        panel.querySelector('.graph-view').innerHTML = '<p class="graph-status">Could not load this graph.</p>';
+      }
+    }, { rootMargin: '300px' }).observe(panel);
+  });
+
+  const expandButton = `<button type="button" class="json-button graph-expand" aria-label="Expand ${name}" title="Expand" disabled>${JSON_ICON_EXPAND}</button>`;
+  return `
+    <div class="graph-embed-wrap">
+      <div class="json-embed graph-embed" id="${id}">${graphPanel(name, expandButton)}</div>
+      <p class="graph-hint">Drag to pan. Click the graph, then scroll to zoom. Viewer based on <a href="https://github.com/barsdeveloper/ueblueprint" target="_blank" rel="noopener">ueblueprint</a>.</p>
+    </div>
+  `;
+}
+
+function expandGraph(name, text) {
+  const closeButton = `<button type="button" class="json-button overlay-close" aria-label="Close" title="Close">${CLOSE_ICON}</button>`;
+  openOverlay('json-dialog graph-dialog', name, `<div class="json-dialog-inner">${graphPanel(name, closeButton)}</div>`);
+  const panel = document.querySelector('.graph-dialog[open] .json-dialog-inner');
+  fillGraphPanel(panel, text, { captureScroll: true }).catch((err) => console.error(err));
+}
+
+// ---------- IMAGE ----------
+// expandable (default false) makes the image clickable, opening a larger
+// copy in an overlay — handy for screenshots with small text.
+function imageTag(src, { expandable = false } = {}) {
+  const img = `<img src="${src}" alt="" loading="lazy" />`;
+  if (!expandable) return img;
+  return `<button type="button" class="image-expand" aria-label="Enlarge image" title="Click to enlarge" onclick="expandImage(this)">${img}</button>`;
+}
+
+function expandImage(button) {
+  openOverlay('image-dialog', 'Enlarged image', `
+    <button type="button" class="json-button overlay-close" aria-label="Close" title="Close">${CLOSE_ICON}</button>
+    <img src="${button.querySelector('img').getAttribute('src')}" alt="" />
+  `);
+}
+
 // ---------- MEDIA TAG (shared helper) ----------
 // Renders the right thing for mediaType:
 //   'image'       -> <img>  (also covers GIFs)
@@ -226,9 +465,13 @@ function pdfEmbed(src, { title = 'Document', height = '900px' } = {}) {
 //                    control — that only works for local video files).
 //   'gdrive'      -> embedded Google Drive preview (paste a normal share URL)
 //   'blueprintue' -> embedded blueprintue.com blueprint (paste the blueprint page URL)
-// Options (2nd arg): { muteToggle, hideControls, autoplay, loop, muted } —
-// all apply to 'video' only, ignored otherwise. See videoTag above for
-// their individual defaults.
+//   'blueprint'   -> local .txt file of nodes copied from Unreal (Blueprint,
+//                    MetaSound, material...), drawn as a pan/zoom graph
+//   'json'        -> local .json file (saved as UTF-8), shown as a scrollable
+//                    code panel with a button to expand it
+// Options (3rd arg): expandable applies to 'image' only (see imageTag);
+// muteToggle, hideControls, hoverControls, autoplay, loop, and muted apply
+// to 'video' only (see videoTag for their defaults).
 function mediaTag(media, mediaType = 'image', options = {}) {
   switch (mediaType) {
     case 'video':
@@ -246,8 +489,12 @@ function mediaTag(media, mediaType = 'image', options = {}) {
       // and forces a scrollbar. Its own "Fullscreen" button (built into
       // the embed) covers graphs too big even for that.
       return embedFrame(`https://blueprintue.com/render/${extractBlueprintUeSlug(media)}/`, 'embed-wrap-blueprintue');
+    case 'blueprint':
+      return graphEmbed(media);
+    case 'json':
+      return jsonEmbed(media);
     default:
-      return `<img src="${media}" alt="" loading="lazy" />`;
+      return imageTag(media, options);
   }
 }
 
@@ -269,10 +516,14 @@ function parseMarkdown(text) {
 //            Optional; omit it entirely for a plain, centered media block.
 // media:     path/URL to the image, video, or embed (see mediaTag above) —
 //            optional; omit it entirely for a plain, centered text block
-// mediaType:    'image' (default) | 'video' | 'audio' | 'youtube' | 'gdrive' | 'blueprintue'
+// mediaType:    'image' (default) | 'video' | 'audio' | 'youtube' | 'gdrive' | 'blueprint' | 'blueprintue' | 'json'
 // muteToggle:   'video' only — false (default) is a plain clip; true adds
 //               a hover-to-reveal speaker button letting the viewer
 //               un-mute/re-mute it.
+// expandable:   'image' only — true lets the viewer click the image to
+//               enlarge it in an overlay. Default false.
+// hoverControls: 'video' only — true shows the player controls (including
+//               fullscreen) while hovering. Default false.
 // hideControls, autoplay, loop, muted: 'video' only — all default to true,
 //               matching a looping background clip. Set any to false to
 //               get a normal, watch-it-yourself player. ('youtube' is
@@ -280,10 +531,10 @@ function parseMarkdown(text) {
 // reverse:      false = text left / media right, true = media left / text right
 //               (ignored when text or media is missing). You won't normally
 //               set this by hand — renderBlocks() below assigns it automatically.
-function textMediaBlock({ text, media, mediaType = 'image', muteToggle, hideControls, autoplay, loop, muted, reverse = false }) {
+function textMediaBlock({ text, media, mediaType = 'image', expandable, muteToggle, hideControls, hoverControls, autoplay, loop, muted, reverse = false }) {
   if (!text) {
     if (!media) return '';
-    return `<div class="media-block">${mediaTag(media, mediaType, { muteToggle, hideControls, autoplay, loop, muted })}</div>`;
+    return `<div class="media-block">${mediaTag(media, mediaType, { expandable, muteToggle, hideControls, hoverControls, autoplay, loop, muted })}</div>`;
   }
 
   const paragraphs = text.trim().split('\n').map((line) => `<p>${parseMarkdown(line)}</p>`).join('');
@@ -295,7 +546,7 @@ function textMediaBlock({ text, media, mediaType = 'image', muteToggle, hideCont
   return `
     <div class="text-media${reverse ? ' reverse' : ''}">
       <div class="tm-text">${paragraphs}</div>
-      <div class="tm-media">${mediaTag(media, mediaType, { muteToggle, hideControls, autoplay, loop, muted })}</div>
+      <div class="tm-media">${mediaTag(media, mediaType, { expandable, muteToggle, hideControls, hoverControls, autoplay, loop, muted })}</div>
     </div>
   `;
 }
@@ -339,7 +590,7 @@ function creditsTable(list = []) {
 // {
 //   title, tagline, roles, tags: [],
 //   credits: [{ role, name }],            // optional — omit to skip the credits table
-//   heroMedia: { src, type, muteToggle, hideControls, autoplay, loop, muted }, // optional —
+//   heroMedia: { src, type, expandable, muteToggle, hideControls, hoverControls, autoplay, loop, muted }, // optional —
 //     all but src/type only apply when type is 'video' ('youtube' is
 //     always a plain embed, see mediaTag). Unlike a body block, a hero
 //     video defaults to a normal player: hideControls, autoplay, loop,
@@ -370,10 +621,12 @@ function creditsTable(list = []) {
 function projectHero({ title, tagline, roles, tags = [], credits, heroMedia }) {
   const heroMediaHtml = heroMedia
     ? `<div class="project-hero-media">${mediaTag(heroMedia.src, heroMedia.type, {
+        expandable: heroMedia.expandable,
         muteToggle: heroMedia.muteToggle ?? false,
         // Hero video is meant to be watched, not looped in the background —
         // opposite defaults from a body block unless the project overrides them.
         hideControls: heroMedia.hideControls ?? false,
+        hoverControls: heroMedia.hoverControls ?? false,
         autoplay: heroMedia.autoplay ?? false,
         loop: heroMedia.loop ?? false,
         muted: heroMedia.muted ?? false

@@ -379,6 +379,167 @@ img { max-width: 100%; display: block; }
   box-shadow: 0 10px 30px rgba(0,0,0,0.4);
 }
 
+/* ---------- JSON EMBED ---------- */
+/* Lets long code lines scroll inside the panel instead of stretching the row. */
+.tm-media { min-width: 0; }
+
+.json-embed {
+  overflow: hidden;
+  background: var(--tag-bg);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+}
+
+.json-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0.6rem 0.5rem 1.25rem;
+  background: var(--cave-mid);
+}
+
+.json-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  color: var(--text-light);
+}
+
+.json-button {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--torch-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.json-button:hover { background: rgba(255,255,255,0.12); }
+.json-button:disabled { opacity: 0.4; cursor: default; }
+
+.json-code {
+  max-height: 420px;
+  overflow: auto;
+  padding: 1.25rem;
+  color: var(--text-muted);
+  text-align: left;
+  tab-size: 2;
+  scrollbar-color: var(--cave-light) transparent;
+}
+.json-code, .json-code code { font: 0.85rem/1.6 Consolas, Menlo, monospace; }
+
+.json-key     { color: var(--torch); }
+.json-string  { color: var(--text-light); }
+.json-number,
+.json-keyword { color: var(--torch-light); }
+
+/* Expanded view — large, but leaves the dimmed page visible around it. */
+.json-dialog {
+  width: min(1100px, 90vw);
+  height: 85vh;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--tag-bg);
+  box-shadow: 0 20px 80px rgba(0,0,0,0.7);
+}
+.json-dialog-inner {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.json-dialog .json-code {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.json-dialog .json-code, .json-dialog .json-code code { font-size: 1rem; }
+
+/* ---------- UNREAL GRAPH EMBED ---------- */
+/* Reuses the JSON panel's frame, bar and buttons. */
+.graph-buttons { display: flex; flex-shrink: 0; }
+
+.graph-type {
+  margin-right: 0.6rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--torch-light);
+}
+.graph-type:empty { display: none; }
+
+.graph-view {
+  position: relative;
+  height: 32rem;
+  overflow: hidden;
+  background: #262626;
+  text-align: left;
+  cursor: grab;
+  touch-action: pan-y; /* one finger up/down still scrolls the page */
+}
+.graph-view:focus-visible { outline: 2px solid var(--torch-light); outline-offset: -2px; }
+.graph-view.graph-dragging { cursor: grabbing; }
+.graph-view.graph-capture { touch-action: none; }
+
+.graph-view ueb-blueprint,
+.graph-view .ueb-viewport-body { height: 100%; }
+.graph-view .ueb-viewport-header { display: none; } /* our own bar replaces it */
+
+.graph-status { padding: 1.25rem; color: var(--text-muted); }
+
+.graph-hint {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.graph-dialog { width: 95vw; height: 92vh; }
+.graph-dialog .graph-view { flex: 1; min-height: 0; height: auto; }
+
+/* ---------- EXPANDABLE IMAGE ---------- */
+.image-expand {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  cursor: zoom-in;
+}
+
+.image-dialog {
+  background: none;
+  overflow: visible;
+}
+.image-dialog img {
+  max-width: 95vw;
+  max-height: calc(95vh - 44px); /* leaves room for the X above it */
+  border-radius: var(--radius);
+  box-shadow: 0 20px 80px rgba(0,0,0,0.7);
+}
+.image-dialog .overlay-close { margin: 0 0 8px auto; }
+
+/* ---------- OVERLAY (shared by expanded JSON, images and graphs) ---------- */
+.overlay {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  border: none;
+}
+.overlay::backdrop { background: rgba(0,0,0,0.75); }
+
+/* Stop the page scrolling behind the expanded view. */
+html:has(.overlay[open]) { overflow: hidden; scrollbar-gutter: stable; }
+
 /* ---------- VIDEO MUTE TOGGLE ---------- */
 .video-wrap { position: relative; width: 100%; }
 
